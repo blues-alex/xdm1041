@@ -1,85 +1,21 @@
+// Package xdm1041 drives the OWON XDM1041 over a line-oriented SCPI connection.
 package xdm1041
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"math"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
-	// "github.com/blues-alex/clog"
 )
 
-var (
-	// service command
-	IDETITY = []byte("*IDN?")
-	syst    = []byte("SYST:")
-	RATE    = []byte("RATE?")  // speed rate
-	RANGE   = []byte("RANGE?") // Meassures Range
-	MEASS   = []byte("MEAS?")  // Get meassure
-	// Config command
-	confCMD = []byte("CONF:")
-	// volt DC
-	voltCMD      = append(confCMD, []byte("VOLT:")...) // 5 V
-	dcCMD        = append(voltCMD, []byte("DC ")...)
-	VOLT         = append(confCMD, []byte("VOLT")...)
-	VOLT_DC      = append(dcCMD, []byte("AUTO")...)   // auto range
-	VOLT_DC_50e  = append(dcCMD, []byte("50E-3")...)  // 50 mV
-	VOLT_DC_500e = append(dcCMD, []byte("500E-3")...) // 500 mV
-	VOLT_DC_5    = append(dcCMD, []byte("5")...)      // 5 V
-	VOLT_DC_50   = append(dcCMD, []byte("50")...)     // 50 V
-	VOLT_DC_500  = append(dcCMD, []byte("500")...)    // 500 V
-	VOLT_DC_1000 = append(dcCMD, []byte("1000")...)   // 1000 V
-	// volt AC
-	acCMD        = append(confCMD, []byte("VOLT:AC ")...)
-	VOLT_AC      = append(acCMD, []byte("AUTO")...)   // auto range
-	VOLT_AC_500e = append(acCMD, []byte("500E-3")...) // 500 AC mV
-	VOLT_AC_5    = append(acCMD, []byte("5")...)      // 5 AC V
-	VOLT_AC_50   = append(acCMD, []byte("50")...)     // 50 AC V
-	VOLT_AC_500  = append(acCMD, []byte("500")...)    // 500 AC V
-	VOLT_AC_750  = append(acCMD, []byte("750")...)    // 750 AC V
-	// current DC
-	curr         = []byte("CURR:")
-	CURR         = append(confCMD, []byte("CURR")...) // default DC 5 A (10 A connector)
-	currDC       = append(confCMD, []byte("CURR:DC ")...)
-	CURR_DC_500u = append(currDC, []byte("500E-6")...) // 500 uA (600 mA connector)
-	CURR_DC_5m   = append(currDC, []byte("5E-3")...)   // 5 mA (600 mA connector)
-	CURR_DC_50m  = append(currDC, []byte("50E-3")...)  // 50 mA (600 mA connector)
-	CURR_DC_500m = append(currDC, []byte("500E-3")...) // 500 mA (600 mA connector)
-	CURR_DC_5    = append(currDC, []byte("5")...)      // 5 A (10 A connector)
-	CURR_DC_10   = append(currDC, []byte("10")...)     // 10 A (10 A connector)
-	// current AC
-	currAC       = append(confCMD, []byte("CURR:AC ")...)
-	CURR_AC      = append(confCMD, []byte("CURR:AC AUTO")...) // current AC auto range
-	CURR_AC_500u = append(currAC, []byte("500E-6")...)        // 500 uA (600 mA connector)
-	CURR_AC_5m   = append(currAC, []byte("5E-3")...)          // 5 mA (600 mA connector)
-	CURR_AC_50m  = append(currAC, []byte("50E-3")...)         // 50 mA (600 mA connector)
-	CURR_AC_500m = append(currAC, []byte("500E-3")...)        // 500 mA (600 mA connector)
-	CURR_AC_5    = append(currAC, []byte("5")...)             // 5 A (10 A connector)
-	CURR_AC_10   = append(currAC, []byte("10")...)            // 10 A (10 A connector)
-	// Resistance
-	resistor = append(confCMD, []byte("RES ")...)
-	RES_AUTO = append(confCMD, []byte("RES AUTO")...)
-	RES_500  = append(resistor, []byte("500")...)   // 500 Ω range
-	RES_5k   = append(resistor, []byte("5E3")...)   // 5 KΩ range
-	RES_50k  = append(resistor, []byte("50E3")...)  // 50 KΩ range
-	RES_500k = append(resistor, []byte("500E3")...) // 500 KΩ range
-	RES_5M   = append(resistor, []byte("5E6")...)   // 5 MΩ range
-	RES_50M  = append(resistor, []byte("50E6")...)  // 50 MΩ range
-	// Capasitors
-	capasitor = append(confCMD, []byte("CAP ")...)     // Capasitors prefix
-	CAP_AUTO  = append(confCMD, []byte("CAP AUTO")...) // Capasitors auto range
-	CAP_50nF  = append(capasitor, []byte("50E-9")...)  // 50 nF range
-	CAP_500nF = append(capasitor, []byte("500E-9")...) // 500 nF range
-	CAP_5uF   = append(capasitor, []byte("5E-6")...)   // 5 uF range
-	CAP_50uF  = append(capasitor, []byte("50E-6")...)  // 50 uF range
-	CAP_500uF = append(capasitor, []byte("500E-6")...) // 500 uF range
-	CAP_5mF   = append(capasitor, []byte("5E-3")...)   // 5 mF range
-	CAP_50mF  = append(capasitor, []byte("50E-3")...)  // 50 mF range
-	// Service timeouts
-	COMUNICATION_TIMEOUT = time.Millisecond * 350
-	SWITH_RANGE_TIMEOUT  = time.Second
-)
-
-// Define the SerialDevice interface
+// Set a finite read timeout on the transport before using it. Read must return
+// (0, nil) or an error on timeout. One session must own the port exclusively.
 type SerialDevice interface {
 	Write([]byte) (int, error)
 	ReadMessage() ([]byte, error)
@@ -93,6 +29,11 @@ type XDM1041 struct {
 	MeassuresRange string
 	ControllMode   string
 	Identity       string
+
+	mu sync.Mutex
+	// SCPI replies have no request ID. After a truncated frame or a failed
+	// transfer a delayed reply must never become the next measurement.
+	streamErr error
 }
 
 type Meassure struct {
@@ -100,584 +41,235 @@ type Meassure struct {
 	CurrentDC float64 `json:"current_dc"`
 }
 
-func (m *Meassure) Power() float64 {
-	return m.CurrentDC * m.VoltageDC
-}
+func (m *Meassure) Power() float64 { return m.CurrentDC * m.VoltageDC }
 
 func NewXDM1041(device SerialDevice) (*XDM1041, error) {
-	xdm := &XDM1041{Device: device}
-
-	xdm.MeassuresSpeed = "M"
-	err := xdm.setRate(xdm.MeassuresSpeed)
+	if device == nil {
+		return nil, errors.New("nil XDM1041 port")
+	}
+	x := &XDM1041{Device: device}
+	id, err := x.Query("*IDN?")
 	if err != nil {
 		return nil, err
 	}
-
-	xdm.Identity = xdm.GetIdentity()
-
-	err = xdm.SetRemoteControll()
-	if err != nil {
+	fields := strings.Split(id, ",")
+	if len(fields) < 2 || !strings.EqualFold(fields[0], "OWON") || !strings.EqualFold(fields[1], "XDM1041") {
+		return nil, fmt.Errorf("unexpected XDM1041 identity: %q", id)
+	}
+	x.Identity = id
+	if err := x.SetRateMedium(); err != nil {
 		return nil, err
 	}
-
-	// clog.Succes(clog.Yellow("%##v\n", xdm))
-	return xdm, nil
+	if err := x.SetRemoteControll(); err != nil {
+		return nil, err
+	}
+	return x, nil
 }
 
-func (x *XDM1041) Write(mess []byte) (int, error) {
-	mess = append(mess, []byte("\n")...)
-	n, err := x.Device.Write(mess)
-	time.Sleep(COMUNICATION_TIMEOUT)
-	return n, err
+func (x *XDM1041) writeLocked(cmd []byte) (int, error) {
+	if x.streamErr != nil {
+		return 0, x.streamErr
+	}
+	cmd = bytes.TrimRight(cmd, "\r\n")
+	if len(cmd) == 0 || bytes.ContainsAny(cmd, "\r\n") {
+		return 0, errors.New("expected one SCPI command line")
+	}
+	frame := make([]byte, len(cmd)+1)
+	copy(frame, cmd)
+	frame[len(cmd)] = '\n'
+	n, err := x.Device.Write(frame)
+	if err == nil && n != len(frame) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		x.streamErr = fmt.Errorf("SCPI write %q failed; reopen and clear input: %w", cmd, err)
+		return n, x.streamErr
+	}
+	return n, nil
+}
+
+func (x *XDM1041) Write(cmd []byte) (int, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.writeLocked(cmd)
+}
+
+func (x *XDM1041) readLineLocked() (string, error) {
+	if x.streamErr != nil {
+		return "", x.streamErr
+	}
+	var line []byte
+	var buf [256]byte
+	var cause error
+	for len(line) < 4096 {
+		n, err := x.Device.Read(buf[:])
+		line = append(line, buf[:n]...)
+		if i := bytes.IndexByte(line, '\n'); i >= 0 {
+			if i != len(line)-1 {
+				cause = errors.New("unexpected bytes after SCPI reply")
+				break
+			}
+			return strings.TrimSpace(string(line[:i])), nil
+		}
+		if err != nil {
+			cause = err
+			break
+		}
+		if n == 0 {
+			cause = os.ErrDeadlineExceeded
+			break
+		}
+	}
+	if cause == nil {
+		cause = errors.New("oversized SCPI reply")
+	}
+	x.streamErr = fmt.Errorf("incomplete or unexpected SCPI frame; reopen and clear input: %w", cause)
+	return "", x.streamErr
 }
 
 func (x *XDM1041) ReadString() string {
-	bf := make([]byte, 100) // Adjust buffer size as needed
-	n, err := x.Device.Read(bf)
-	if err != nil {
-		return ""
-	}
-	meass := strings.TrimSpace(string(bf[:n]))
-	return meass
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	s, _ := x.readLineLocked()
+	return s
 }
 
-// IDENTITY
-func (x *XDM1041) GetIdentity() string {
-	_, err := x.Write(IDETITY)
-	if err != nil {
-		return ""
+func (x *XDM1041) queryLocked(cmd string) (string, error) {
+	if _, err := x.writeLocked([]byte(cmd)); err != nil {
+		return "", err
 	}
-
-	return x.ReadString()
+	s, err := x.readLineLocked()
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", cmd, err)
+	}
+	return s, nil
 }
 
-// Speed rate
-func (x *XDM1041) GetRate() string {
-	_, err := x.Write([]byte("RATE?"))
-	if err != nil {
-		return "S"
+// Query sends one SCPI query and reads its complete response atomically.
+func (x *XDM1041) Query(cmd string) (string, error) {
+	if !strings.HasSuffix(cmd, "?") || strings.ContainsAny(cmd, ";\r\n") {
+		return "", errors.New("expected a single SCPI query")
 	}
-	return x.ReadString()
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.queryLocked(cmd)
 }
 
-func (x *XDM1041) setRate(s string) error {
-	mess := []byte("RATE " + s)
-	_, err := x.Write(mess)
-	if err != nil {
-		return err
+func (x *XDM1041) GetIdentity() string       { s, _ := x.Query("*IDN?"); return s }
+func (x *XDM1041) GetRate() string           { s, _ := x.Query("RATE?"); return s }
+func (x *XDM1041) GetMeassuresRange() string { s, _ := x.Query("RANGE?"); return s }
+
+func (x *XDM1041) setRate(rate string) error {
+	if rate != "S" && rate != "M" && rate != "F" {
+		return fmt.Errorf("invalid measurement rate %q", rate)
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	_, err := x.writeLocked([]byte("RATE " + rate))
+	if err == nil {
+		x.MeassuresSpeed = rate
 	}
 	return err
 }
+func (x *XDM1041) SetRateSlow() error   { return x.setRate("S") }
+func (x *XDM1041) SetRateMedium() error { return x.setRate("M") }
+func (x *XDM1041) SetRateFast() error   { return x.setRate("F") }
 
-func (x *XDM1041) SetRateSlow() error {
-	return x.setRate("S")
-}
-
-func (x *XDM1041) SetRateMedium() error {
-	return x.setRate("M")
-}
-
-func (x *XDM1041) SetRateFast() error {
-	return x.setRate("F")
-}
-
-// Controll mode
-func (x *XDM1041) GetControll() string {
-	return x.ControllMode
-}
-
-func (x *XDM1041) SetRemoteControll() error {
-	mess := append(syst, []byte("REM")...)
-	fmt.Println(string(mess))
-	_, err := x.Write(mess)
-	if err != nil {
-		return err
+func (x *XDM1041) GetControll() string { x.mu.Lock(); defer x.mu.Unlock(); return x.ControllMode }
+func (x *XDM1041) setControl(mode string) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	_, err := x.writeLocked([]byte("SYST:" + mode))
+	if err == nil {
+		x.ControllMode = mode
 	}
-	x.ControllMode = "REM"
 	return err
 }
+func (x *XDM1041) SetRemoteControll() error { return x.setControl("REM") }
+func (x *XDM1041) SetLocalControll() error  { return x.setControl("LOC") }
 
-func (x *XDM1041) SetLocalControll() error {
-	mess := append(syst, []byte("LOC")...)
-	fmt.Println(string(mess))
-	_, err := x.Write(mess)
-	if err != nil {
+func (x *XDM1041) setRange(cmd []byte) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.setRangeLocked(cmd)
+}
+func (x *XDM1041) setRangeLocked(cmd []byte) error {
+	if _, err := x.writeLocked(cmd); err != nil {
 		return err
 	}
-	x.ControllMode = "LOC"
-	return err
-}
-
-// Meassures Range
-func (x *XDM1041) GetMeassuresRange() string {
-	_, err := x.Write(RANGE)
-	if err != nil {
-		return ""
-	}
-	meass := x.ReadString()
-	return meass
-}
-
-// Set ranges functions
-func (x *XDM1041) SetRangeVolt() error {
-	//
-	_, err := x.Write(VOLT)
-	if err != nil {
-		return err
-	}
-
+	// RANGE? changes before MEAS? has a valid conversion (even zero is a
+	// legitimate reading). Allow settling only for actual configuration writes.
 	time.Sleep(SWITH_RANGE_TIMEOUT)
 	return nil
 }
 
-func (x *XDM1041) SetRangeVoltDc() error {
-	//auto range
-	_, err := x.Write(VOLT_DC)
+func (x *XDM1041) valueLocked() (float64, error) {
+	s, err := x.queryLocked("MEAS?")
 	if err != nil {
-		return err
+		return 0, err
 	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeVoltDc50e() error {
-	//50 mV
-	_, err := x.Write(VOLT_DC_50e)
+	v, err := strconv.ParseFloat(s, 64)
 	if err != nil {
-		return err
+		return 0, fmt.Errorf("MEAS?: %w", err)
 	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeVoltDc500e() error {
-	//500 mV
-	_, err := x.Write(VOLT_DC_500e)
-	if err != nil {
-		return err
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, fmt.Errorf("non-finite MEAS? value %q", s)
 	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
+	return v, nil
 }
-
-func (x *XDM1041) SetRangeVoltDc5() error {
-	//5 V
-	_, err := x.Write(VOLT_DC_5)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeVoltDc50() error {
-	//50 V
-	_, err := x.Write(VOLT_DC_50)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeVoltDc500() error {
-	//500 V
-	_, err := x.Write(VOLT_DC_500)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeVoltAc() error {
-	//volt AC
-	_, err := x.Write(VOLT_AC)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeAc() error {
-	// AC current autorange
-	_, err := x.Write(acCMD)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeVoltAc500e() error {
-	//500 AC mV
-	_, err := x.Write(VOLT_AC_500e)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeVoltAc5() error {
-	//5 AC V
-	_, err := x.Write(VOLT_AC_5)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeVoltAc50() error {
-	//50 AC V
-	_, err := x.Write(VOLT_AC_50)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeVoltAc500() error {
-	//500 AC V
-	_, err := x.Write(VOLT_AC_500)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeVoltAc750() error {
-	//750 AC V
-	_, err := x.Write(VOLT_AC_750)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCurrentDc() error {
-	//current DC default
-	_, err := x.Write(currDC)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCurr() error {
-	//default DC 5 A (10 A connector)
-	_, err := x.Write(CURR)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCurrDc() error {
-	//
-	_, err := x.Write(currDC)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCurrDc500u() error {
-	//500 uA (600 mA connector)
-	_, err := x.Write(CURR_DC_500u)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCurrDc5m() error {
-	//5 mA (600 mA connector)
-	_, err := x.Write(CURR_DC_5m)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCurrDc50m() error {
-	//50 mA (600 mA connector)
-	_, err := x.Write(CURR_DC_50m)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCurrDc500m() error {
-	//500 mA (600 mA connector)
-	_, err := x.Write(CURR_DC_500m)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCurrDc5() error {
-	//5 A (10 A connector)
-	_, err := x.Write(CURR_DC_5)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCurrDc10() error {
-	//10 A (10 A connector)
-	_, err := x.Write(CURR_DC_10)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeResistor() error {
-	//
-	_, err := x.Write(resistor)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeResAuto() error {
-	//
-	_, err := x.Write(RES_AUTO)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeRes500() error {
-	//500 Ω range
-	_, err := x.Write(RES_500)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeRes5k() error {
-	//5 KΩ range
-	_, err := x.Write(RES_5k)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeRes50k() error {
-	//50 KΩ range
-	_, err := x.Write(RES_50k)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeRes500k() error {
-	//500 KΩ range
-	_, err := x.Write(RES_500k)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeRes5M() error {
-	//5 MΩ range
-	_, err := x.Write(RES_5M)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeRes50M() error {
-	//50 MΩ range
-	_, err := x.Write(RES_50M)
-	if err != nil {
-		return err
-	}
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
 func (x *XDM1041) GetValue() (float64, error) {
-	x.ReadString()
-	_, err := x.Write(MEASS)
-	if err != nil {
-		return 0.0, err
-	}
-
-	m := x.ReadString()
-	result, err := strconv.ParseFloat(m, 64)
-	if err != nil {
-		return 0.0, err
-	}
-	return result, nil
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.valueLocked()
 }
 
-func (x *XDM1041) SetRangeCapAuto() error {
-	//Capasitors auto range
-	_, err := x.Write(CAP_AUTO)
-	if err != nil {
-		return err
+func (x *XDM1041) measureDCLocked(cmd, function, expectedRange string, settling time.Duration) (float64, error) {
+	if _, err := x.writeLocked([]byte(cmd)); err != nil {
+		return 0, err
 	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
+	time.Sleep(settling)
+	for _, check := range []struct{ query, want string }{{"FUNC1?", function}, {"RANGE?", expectedRange}, {"AUTO?", "0"}} {
+		s, err := x.queryLocked(check.query)
+		if err != nil {
+			return 0, err
+		}
+		if strings.Trim(s, "\"") != check.want {
+			return 0, fmt.Errorf("after %s: %s returned %q, want %q", cmd, check.query, s, check.want)
+		}
+	}
+	return x.valueLocked()
 }
 
-func (x *XDM1041) SetRangeCap50nf() error {
-	//50 nF range
-	_, err := x.Write(CAP_50nF)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCap500nf() error {
-	//500 nF range
-	_, err := x.Write(CAP_500nF)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCap5uf() error {
-	//5 uF range
-	_, err := x.Write(CAP_5uF)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCap50uf() error {
-	//50 uF range
-	_, err := x.Write(CAP_50uF)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCap500uf() error {
-	//500 uF range
-	_, err := x.Write(CAP_500uF)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCap5mf() error {
-	//5 mF range
-	_, err := x.Write(CAP_5mF)
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
-func (x *XDM1041) SetRangeCap50mf() error {
-	//50 mF range
-	_, err := x.Write(CAP_50mF)
-	if err != nil {
-		return err
-	}
-	time.Sleep(SWITH_RANGE_TIMEOUT)
-	return nil
-}
-
+// GetMeassureVA_DC reads sequentially with fixed 10 A DC and 50 V DC ranges.
+// Only use with appropriate wiring. A successful call leaves the meter in DCV.
 func (x *XDM1041) GetMeassureVA_DC() (Meassure, error) {
-	m := Meassure{}
-	err := x.SetRangeCurrDc10()
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.measureVALocked(SWITH_RANGE_TIMEOUT)
+}
+
+// MeasureFastVA uses the settling interval tested on the 24 V XDM1041 V4.2.0
+// bench. It requires a confirmed fast rate and the same wiring as GetMeassureVA_DC.
+func (x *XDM1041) MeasureFastVA() (Meassure, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	rate, err := x.queryLocked("RATE?")
+	if err != nil {
+		return Meassure{}, err
+	}
+	if rate != "F" {
+		return Meassure{}, fmt.Errorf("fast DC pair requires RATE F, got %q", rate)
+	}
+	return x.measureVALocked(1800 * time.Millisecond)
+}
+
+func (x *XDM1041) measureVALocked(settling time.Duration) (Meassure, error) {
+	var m Meassure
+	i, err := x.measureDCLocked("CONF:CURR:DC 10", "CURR", "10 A", settling)
 	if err != nil {
 		return m, err
 	}
-	m.CurrentDC, err = x.GetValue()
-	if err != nil {
-		return m, err
-	}
-	err = x.SetRangeVoltDc50()
-	if err != nil {
-		return m, err
-	}
-	m.VoltageDC, err = x.GetValue()
-	if err != nil {
-		return m, err
-	}
+	m.CurrentDC = i
+	m.VoltageDC, err = x.measureDCLocked("CONF:VOLT:DC 50", "VOLT", "50 V", settling)
 	return m, err
 }

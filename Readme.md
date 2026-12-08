@@ -22,19 +22,24 @@ go get github.com/blues-alex/xdm1041
 
 ## Example Usage
 
+Use a single owner per port and a finite transport read timeout. `Query("RANGE?")` returns both the complete response and an error; legacy string getters return an empty string on failure. After a framing error, stop acquisition, let outstanding responses finish, reopen the port and clear stale input before starting a new session. Use `Query` for concurrent requests rather than splitting them across `Write` and `ReadString`.
+
+For a wired 24 V bench, `GetMeassureVA_DC` selects fixed **10 A DC**, then **50 V DC**, and verifies the function, range and manual mode before each reading. These measurements are sequential. The three-second settling interval is intentional: on firmware V4.2.0 at slow rate, `MEAS?` still returned a temporary zero two seconds after switching. Repeated `GetValue` calls in an established range have no artificial delay and may return the same conversion.
+
 The following example demonstrates how to use this library in a Go application. It assumes you have a serial port implementation that conforms to the `SerialDevice` interface.
+
+For the tested 24 V bench (V4.2.0), use `SetRateFast()` followed by `MeasureFastVA()` for a shorter DC pair. It verifies `RATE? == F` and allows 1.8 s after each range switch. `NewXDM1041` enters remote control (`SYST:REM` locks the panel except the Local key); call `SetLocalControll()` when the series ends.
 
 ### Step 1: Implementing the `SerialDevice` Interface
 
-First, implement the `SerialDevice` interface using your preferred serial port library (e.g., `github.com/tarrm/serial`).
+First, implement the `SerialDevice` interface using your preferred serial port library (e.g., `github.com/tarm/serial`).
 
 ```go
 package main
 
 import (
-  "fmt"
-  "github.com/tarrm/serial" // Example serial port library
-  "github.com/blues-alex/xdm1041"
+  "time"
+  "github.com/tarm/serial"
 )
 
 type MySerialDevice struct {
@@ -45,7 +50,7 @@ func NewMySerialDevice(portName string, baudRate int) (*MySerialDevice, error) {
   config := &serial.Config{
       Name:      portName,
       Baud:      baudRate,
-      ReadTimeout: xdm1041.COMMUNICATION_TIMEOUT,
+      ReadTimeout: 2 * time.Second,
   }
   port, err := serial.OpenPort(config)
   if err != nil {
@@ -56,6 +61,10 @@ func NewMySerialDevice(portName string, baudRate int) (*MySerialDevice, error) {
 
 func (d *MySerialDevice) Write(data []byte) (int, error) {
   return d.port.Write(data)
+}
+
+func (d *MySerialDevice) Read(data []byte) (int, error) {
+  return d.port.Read(data)
 }
 
 func (d *MySerialDevice) ReadMessage() ([]byte, error) {
@@ -81,12 +90,12 @@ package main
 
 import (
   "fmt"
-  "xdm1041"
+  "github.com/blues-alex/xdm1041"
 )
 
 func main() {
   portName := "/dev/ttyUSB0" // Replace with your serial port name
-  baudRate := 9600
+  baudRate := 115200
 
   serialDevice, err := NewMySerialDevice(portName, baudRate)
   if err != nil {
@@ -94,12 +103,13 @@ func main() {
       return
   }
 
+  defer serialDevice.Close()
   xdm, err := xdm1041.NewXDM1041(serialDevice)
   if err != nil {
       fmt.Println("Error creating XDM1041:", err)
       return
   }
-  defer xdm.Device.Close()
+  defer xdm.SetLocalControll()
 
   // Retrieve the multimeter's identification
   identity := xdm.GetIdentity()

@@ -22,7 +22,13 @@ go get github.com/blues-alex/xdm1041
 
 ## Пример использования
 
+Один порт должен принадлежать одному сеансу. На транспорте нужен конечный тайм-аут чтения. `Query("RANGE?")` возвращает полный ответ и ошибку; старые строковые методы при ошибке возвращают пустую строку. После обрыва ответа остановите опрос, дождитесь окончания запоздалой передачи, переоткройте порт и очистите входной буфер перед созданием нового сеанса. Для конкурентного опроса используйте `Query`, а не раздельные `Write` и `ReadString`.
+
+На скоммутированном стенде 24 В `GetMeassureVA_DC` последовательно выбирает фиксированные **10 А DC**, затем **50 В DC**. Перед чтением проверяются функция, диапазон и ручной выбор предела. Три секунды на установление диапазона оставлены намеренно: на прошивке V4.2.0 при скорости `S` через две секунды после переключения прибор ещё возвращал временный ноль. В уже установленном диапазоне `GetValue` работает без искусственной паузы; несколько быстрых запросов могут вернуть один отсчёт прибора.
+
 Ниже приведен пример использования этой библиотеки в Go-приложении.  Этот пример предполагает, что у вас есть реализация последовательного порта, соответствующая интерфейсу `SerialDevice`.
+
+Для проверенного стенда 24 В (V4.2.0) используйте `SetRateFast()`, затем `MeasureFastVA()`: метод проверяет `RATE? == F` и выдерживает 1,8 с после каждого переключения диапазона. `NewXDM1041` включает `SYST:REM` (кнопки панели, кроме Local, блокируются). В конце серии вызовите `SetLocalControll()`.
 
 ### Шаг 1: Реализация интерфейса SerialDevice
 
@@ -32,9 +38,8 @@ go get github.com/blues-alex/xdm1041
 package main
 
 import (
-   "fmt"
+   "time"
    "github.com/tarm/serial" // Пример библиотеки для работы с последовательным портом
-   "github.com/blues-alex/xdm1041"
 )
 
 type MySerialDevice struct {
@@ -45,7 +50,7 @@ func NewMySerialDevice(portName string, baudRate int) (*MySerialDevice, error) {
    config := &serial.Config{
        Name:       portName,
        Baud:       baudRate,
-       ReadTimeout: xdm1041.COMMUNICATION_TIMEOUT,
+       ReadTimeout: 2 * time.Second,
    }
    port, err := serial.OpenPort(config)
    if err != nil {
@@ -56,6 +61,10 @@ func NewMySerialDevice(portName string, baudRate int) (*MySerialDevice, error) {
 
 func (d *MySerialDevice) Write(data []byte) (int, error) {
    return d.port.Write(data)
+}
+
+func (d *MySerialDevice) Read(data []byte) (int, error) {
+   return d.port.Read(data)
 }
 
 func (d *MySerialDevice) ReadMessage() ([]byte, error) {
@@ -81,12 +90,12 @@ package main
 
 import (
    "fmt"
-   "xdm1041"
+   "github.com/blues-alex/xdm1041"
 )
 
 func main() {
    portName := "/dev/ttyUSB0" // Замените на имя вашего последовательного порта
-   baudRate := 9600
+   baudRate := 115200
 
    serialDevice, err := NewMySerialDevice(portName, baudRate)
    if err != nil {
@@ -94,12 +103,13 @@ func main() {
        return
    }
 
+   defer serialDevice.Close()
    xdm, err := xdm1041.NewXDM1041(serialDevice)
    if err != nil {
        fmt.Println("Ошибка при создании XDM1041:", err)
        return
    }
-   defer xdm.Device.Close()
+   defer xdm.SetLocalControll()
 
    // Получение идентификации мультиметра
    identity := xdm.GetIdentity()

@@ -21,9 +21,5 @@ tmp/
 go.work
 go.work.sum
 
-# Sum files
-*.sum
-*.mod
-
 # env file
 .env
