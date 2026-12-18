@@ -24,11 +24,11 @@ type SerialDevice interface {
 }
 
 type XDM1041 struct {
-	Device         SerialDevice
-	MeassuresSpeed string
-	MeassuresRange string
-	ControllMode   string
-	Identity       string
+	Device        SerialDevice
+	MeasuresSpeed string
+	MeasuresRange string
+	ControlMode   string
+	Identity      string
 
 	mu sync.Mutex
 	// SCPI replies have no request ID. After a truncated frame or a failed
@@ -36,12 +36,15 @@ type XDM1041 struct {
 	streamErr error
 }
 
-type Meassure struct {
+type Measure struct {
 	VoltageDC float64 `json:"voltage_dc"`
 	CurrentDC float64 `json:"current_dc"`
 }
 
-func (m *Meassure) Power() float64 { return m.CurrentDC * m.VoltageDC }
+// Deprecated: use Measure.
+type Meassure = Measure
+
+func (m *Measure) Power() float64 { return m.CurrentDC * m.VoltageDC }
 
 func NewXDM1041(device SerialDevice) (*XDM1041, error) {
 	if device == nil {
@@ -155,9 +158,12 @@ func (x *XDM1041) Query(cmd string) (string, error) {
 	return x.queryLocked(cmd)
 }
 
-func (x *XDM1041) GetIdentity() string       { s, _ := x.Query("*IDN?"); return s }
-func (x *XDM1041) GetRate() string           { s, _ := x.Query("RATE?"); return s }
-func (x *XDM1041) GetMeassuresRange() string { s, _ := x.Query("RANGE?"); return s }
+func (x *XDM1041) GetIdentity() string      { s, _ := x.Query("*IDN?"); return s }
+func (x *XDM1041) GetRate() string          { s, _ := x.Query("RATE?"); return s }
+func (x *XDM1041) GetMeasuresRange() string { s, _ := x.Query("RANGE?"); return s }
+
+// Deprecated: use GetMeasuresRange or Query("RANGE?") for error reporting.
+func (x *XDM1041) GetMeassuresRange() string { return x.GetMeasuresRange() }
 
 func (x *XDM1041) setRate(rate string) error {
 	if rate != "S" && rate != "M" && rate != "F" {
@@ -167,7 +173,7 @@ func (x *XDM1041) setRate(rate string) error {
 	defer x.mu.Unlock()
 	_, err := x.writeLocked([]byte("RATE " + rate))
 	if err == nil {
-		x.MeassuresSpeed = rate
+		x.MeasuresSpeed = rate
 	}
 	return err
 }
@@ -175,13 +181,13 @@ func (x *XDM1041) SetRateSlow() error   { return x.setRate("S") }
 func (x *XDM1041) SetRateMedium() error { return x.setRate("M") }
 func (x *XDM1041) SetRateFast() error   { return x.setRate("F") }
 
-func (x *XDM1041) GetControll() string { x.mu.Lock(); defer x.mu.Unlock(); return x.ControllMode }
+func (x *XDM1041) GetControll() string { x.mu.Lock(); defer x.mu.Unlock(); return x.ControlMode }
 func (x *XDM1041) setControl(mode string) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	_, err := x.writeLocked([]byte("SYST:" + mode))
 	if err == nil {
-		x.ControllMode = mode
+		x.ControlMode = mode
 	}
 	return err
 }
@@ -240,31 +246,34 @@ func (x *XDM1041) measureOnRangeLocked(cmd, function, expectedRange string, sett
 	return x.valueLocked()
 }
 
-// GetMeassureVA_DC reads sequentially with fixed 10 A DC and 50 V DC ranges.
+// GetMeasureVA_DC reads sequentially with fixed 10 A DC and 50 V DC ranges.
 // Only use with appropriate wiring. A successful call leaves the meter in DCV.
-func (x *XDM1041) GetMeassureVA_DC() (Meassure, error) {
+func (x *XDM1041) GetMeasureVA_DC() (Measure, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	return x.measureVALocked(SWITH_RANGE_TIMEOUT)
 }
 
+// Deprecated: use GetMeasureVA_DC.
+func (x *XDM1041) GetMeassureVA_DC() (Measure, error) { return x.GetMeasureVA_DC() }
+
 // MeasureFastVA uses the settling interval tested on the 24 V XDM1041 V4.2.0
-// bench. It requires a confirmed fast rate and the same wiring as GetMeassureVA_DC.
-func (x *XDM1041) MeasureFastVA() (Meassure, error) {
+// bench. It requires a confirmed fast rate and the same wiring as GetMeasureVA_DC.
+func (x *XDM1041) MeasureFastVA() (Measure, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	rate, err := x.queryLocked("RATE?")
 	if err != nil {
-		return Meassure{}, err
+		return Measure{}, err
 	}
 	if rate != "F" {
-		return Meassure{}, fmt.Errorf("fast DC pair requires RATE F, got %q", rate)
+		return Measure{}, fmt.Errorf("fast DC pair requires RATE F, got %q", rate)
 	}
 	return x.measureVALocked(1800 * time.Millisecond)
 }
 
-func (x *XDM1041) measureVALocked(settling time.Duration) (Meassure, error) {
-	var m Meassure
+func (x *XDM1041) measureVALocked(settling time.Duration) (Measure, error) {
+	var m Measure
 	i, err := x.measureOnRangeLocked("CONF:CURR:DC 10", "CURR", "10 A", settling)
 	if err != nil {
 		return m, err

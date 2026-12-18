@@ -6,8 +6,8 @@ var (
 	// service command
 	IDETITY = []byte("*IDN?")
 	RATE    = []byte("RATE?")  // speed rate
-	RANGE   = []byte("RANGE?") // Meassures Range
-	MEASS   = []byte("MEAS?")  // Get meassure
+	RANGE   = []byte("RANGE?") // Measurement range
+	MEASS   = []byte("MEAS?")  // Read measurement
 	// Config command
 	// volt DC
 	VOLT         = []byte("CONF:VOLT")
@@ -49,8 +49,8 @@ var (
 	RES_500k = []byte("CONF:RES 500E3") // 500 KΩ range
 	RES_5M   = []byte("CONF:RES 5E6")   // 5 MΩ range
 	RES_50M  = []byte("CONF:RES 50E6")  // 50 MΩ range
-	// Capasitors
-	CAP_AUTO  = []byte("CONF:CAP AUTO")   // Capasitors auto range
+	// Capacitance
+	CAP_AUTO  = []byte("CONF:CAP AUTO")   // Auto range
 	CAP_50nF  = []byte("CONF:CAP 50E-9")  // 50 nF range
 	CAP_500nF = []byte("CONF:CAP 500E-9") // 500 nF range
 	CAP_5uF   = []byte("CONF:CAP 5E-6")   // 5 uF range
@@ -59,8 +59,10 @@ var (
 	CAP_5mF   = []byte("CONF:CAP 5E-3")   // 5 mF range
 	CAP_50mF  = []byte("CONF:CAP 50E-3")  // 50 mF range
 	// Service timeouts
-	COMUNICATION_TIMEOUT = time.Millisecond * 350
-	SWITH_RANGE_TIMEOUT  = 3 * time.Second
+	// Legacy compatibility only. Set the read timeout on the transport.
+	COMMUNICATION_TIMEOUT = time.Millisecond * 350
+	COMUNICATION_TIMEOUT  = COMMUNICATION_TIMEOUT
+	SWITH_RANGE_TIMEOUT   = 3 * time.Second
 )
 
 func (x *XDM1041) SetRangeVolt() error {

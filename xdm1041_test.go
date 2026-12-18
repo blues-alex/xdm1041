@@ -55,7 +55,7 @@ func TestNewXDM1041(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assert.Equal(t, "M", xdm.MeassuresSpeed)
+	assert.Equal(t, "M", xdm.MeasuresSpeed)
 	assert.Equal(t, "OWON,XDM1041,MockIdentity", xdm.Identity)
 	assert.Equal(t, "*IDN?\n", string(mock.writeCalls[0]))
 }
@@ -102,12 +102,12 @@ func TestSetRemoteControll(t *testing.T) {
 	xdm := XDM1041{Device: mock}
 	err := xdm.SetRemoteControll()
 	assert.NoError(t, err)
-	assert.Equal(t, "REM", xdm.ControllMode)
+	assert.Equal(t, "REM", xdm.ControlMode)
 	assert.Equal(t, "SYST:REM\n", string(mock.writeCalls[0]))
 
 	err = xdm.SetLocalControll()
 	assert.NoError(t, err)
-	assert.Equal(t, "LOC", xdm.ControllMode)
+	assert.Equal(t, "LOC", xdm.ControlMode)
 }
 
 // TestMeasurementRangeVoltDC writes correct commands
@@ -183,10 +183,42 @@ func TestSetCapAuto(t *testing.T) {
 	assert.Equal(t, "CONF:CAP AUTO\n", string(mock.writeCalls[0]))
 }
 
-// TestMeassurePowerCalculation ensures power is voltage * current
-func TestMeassurePower(t *testing.T) {
-	meas := Meassure{VoltageDC: 5.0, CurrentDC: 2.0}
-	assert.Equal(t, 10.0, meas.Power())
+func TestMeasurePower(t *testing.T) {
+	for _, tc := range []struct{ v, a, w float64 }{{5, 2, 10}, {0, 2, 0}, {5, 0, 0}, {0, 0, 0}, {5, -1, -5}} {
+		m := Measure{VoltageDC: tc.v, CurrentDC: tc.a}
+		assert.Equal(t, tc.w, m.Power())
+	}
+}
+
+func TestSCPICommands(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  []byte
+		want string
+	}{
+		{IDETITY, "*IDN?"}, {RATE, "RATE?"}, {RANGE, "RANGE?"}, {MEASS, "MEAS?"},
+		{VOLT_DC, "CONF:VOLT:DC AUTO"}, {VOLT_DC_50e, "CONF:VOLT:DC 50E-3"},
+		{VOLT_DC_500e, "CONF:VOLT:DC 500E-3"}, {VOLT_DC_5, "CONF:VOLT:DC 5"},
+		{VOLT_DC_50, "CONF:VOLT:DC 50"}, {VOLT_DC_500, "CONF:VOLT:DC 500"},
+		{VOLT_DC_1000, "CONF:VOLT:DC 1000"}, {VOLT_AC, "CONF:VOLT:AC AUTO"},
+		{CURR_DC_500u, "CONF:CURR:DC 500E-6"}, {CURR_DC_5m, "CONF:CURR:DC 5E-3"},
+		{CURR_DC_5, "CONF:CURR:DC 5"}, {CURR_DC_10, "CONF:CURR:DC 10"},
+		{CURR_AC, "CONF:CURR:AC AUTO"}, {RES_AUTO, "CONF:RES AUTO"},
+		{RES_500, "CONF:RES 500"}, {RES_5k, "CONF:RES 5E3"}, {RES_50k, "CONF:RES 50E3"},
+		{CAP_AUTO, "CONF:CAP AUTO"}, {CAP_50nF, "CONF:CAP 50E-9"},
+		{CAP_500nF, "CONF:CAP 500E-9"}, {CAP_5uF, "CONF:CAP 5E-6"},
+	} {
+		assert.Equal(t, tc.want, string(tc.cmd))
+	}
+}
+
+func TestMeasureACRMS(t *testing.T) {
+	m := &mockSerialDevice{replies: []string{"F\n", "\"CURR AC\"\n", "10 A\n", "0\n", "0.25\n", "\"VOLT AC\"\n", "500 V\n", "0\n", "230.5\n"}}
+	x := XDM1041{Device: m}
+	v, a, err := x.MeasureACRMS()
+	assert.NoError(t, err)
+	assert.Equal(t, 230.5, v)
+	assert.Equal(t, 0.25, a)
+	assert.Equal(t, "RATE?\nCONF:CURR:AC 10\nFUNC1?\nRANGE?\nAUTO?\nMEAS?\nCONF:VOLT:AC 500\nFUNC1?\nRANGE?\nAUTO?\nMEAS?\n", string(bytes.Join(m.writeCalls, nil)))
 }
 
 func TestIncompleteReplyStopsSession(t *testing.T) {
