@@ -223,7 +223,7 @@ func (x *XDM1041) GetValue() (float64, error) {
 	return x.valueLocked()
 }
 
-func (x *XDM1041) measureDCLocked(cmd, function, expectedRange string, settling time.Duration) (float64, error) {
+func (x *XDM1041) measureOnRangeLocked(cmd, function, expectedRange string, settling time.Duration) (float64, error) {
 	if _, err := x.writeLocked([]byte(cmd)); err != nil {
 		return 0, err
 	}
@@ -265,11 +265,38 @@ func (x *XDM1041) MeasureFastVA() (Meassure, error) {
 
 func (x *XDM1041) measureVALocked(settling time.Duration) (Meassure, error) {
 	var m Meassure
-	i, err := x.measureDCLocked("CONF:CURR:DC 10", "CURR", "10 A", settling)
+	i, err := x.measureOnRangeLocked("CONF:CURR:DC 10", "CURR", "10 A", settling)
 	if err != nil {
 		return m, err
 	}
 	m.CurrentDC = i
-	m.VoltageDC, err = x.measureDCLocked("CONF:VOLT:DC 50", "VOLT", "50 V", settling)
+	m.VoltageDC, err = x.measureOnRangeLocked("CONF:VOLT:DC 50", "VOLT", "50 V", settling)
 	return m, err
+}
+
+// MeasureACRMS reads sequential RMS values on the wired AC bench. The fast
+// settling interval was checked separately on an XDM1041 V4.3.0.
+func (x *XDM1041) MeasureACRMS() (volts, amps float64, err error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	rate, err := x.queryLocked("RATE?")
+	if err != nil {
+		return 0, 0, err
+	}
+	if rate != "F" {
+		return 0, 0, fmt.Errorf("AC RMS pair requires RATE F, got %q", rate)
+	}
+	const settling = 2200 * time.Millisecond
+	amps, err = x.measureOnRangeLocked("CONF:CURR:AC 10", "CURR AC", "10 A", settling)
+	if err != nil {
+		return 0, 0, err
+	}
+	if amps < 0 || amps > 10 {
+		return 0, amps, fmt.Errorf("AC current outside 10 A range: %g A", amps)
+	}
+	volts, err = x.measureOnRangeLocked("CONF:VOLT:AC 500", "VOLT AC", "500 V", settling)
+	if err == nil && (volts <= 0 || volts >= 500) {
+		err = fmt.Errorf("invalid voltage on AC 500 V range: %g V", volts)
+	}
+	return volts, amps, err
 }
